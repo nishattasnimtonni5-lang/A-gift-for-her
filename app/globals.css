@@ -178,6 +178,192 @@ body {
   animation: popIn 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+.birthday-celebration {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  padding: 1rem;
+  isolation: isolate;
+  background:
+    radial-gradient(circle at 15% 15%, rgba(255, 222, 239, 0.92), transparent 36%),
+    radial-gradient(circle at 85% 85%, rgba(226, 218, 255, 0.9), transparent 38%),
+    rgba(70, 37, 71, 0.68);
+  backdrop-filter: blur(8px);
+  animation: birthday-fade-in 0.45s ease-out both;
+}
+
+.birthday-celebration__card {
+  position: relative;
+  z-index: 1;
+  width: min(100%, 38rem);
+  padding: clamp(2rem, 7vw, 3.75rem) clamp(1.25rem, 6vw, 3.5rem);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  border-radius: 2rem;
+  background: linear-gradient(145deg, #fffafd, #fff0f7 55%, #f7f1ff);
+  box-shadow: 0 30px 90px rgba(58, 24, 64, 0.3);
+  text-align: center;
+  animation: birthday-card-in 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.birthday-celebration__sparkle {
+  position: absolute;
+  top: 1rem;
+  right: 1.25rem;
+  font-size: 1.75rem;
+  animation: twinkle 1.8s ease-in-out infinite;
+}
+
+.birthday-celebration__cake {
+  margin-bottom: 0.5rem;
+  font-size: clamp(3.5rem, 13vw, 5rem);
+  line-height: 1;
+  filter: drop-shadow(0 8px 12px rgba(236, 72, 153, 0.2));
+}
+
+.birthday-celebration__eyebrow {
+  margin-bottom: 0.75rem;
+  color: #be4f91;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+
+.birthday-celebration__title {
+  color: #713660;
+  font-family: var(--font-playfair), Georgia, serif;
+  font-size: clamp(2rem, 7vw, 3.25rem);
+  font-weight: 700;
+  line-height: 1.15;
+  text-wrap: balance;
+}
+
+.birthday-celebration__message {
+  max-width: 29rem;
+  margin: 1rem auto 1.75rem;
+  color: #735c72;
+  font-size: clamp(0.95rem, 3vw, 1.05rem);
+  line-height: 1.8;
+}
+
+.birthday-celebration__button {
+  display: inline-flex;
+  min-height: 3.25rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55rem;
+  border: 0;
+  border-radius: 999px;
+  padding: 0.85rem 1.7rem;
+  background: linear-gradient(120deg, #ec4899, #a855f7);
+  box-shadow: 0 10px 24px rgba(201, 72, 158, 0.3);
+  color: #fff;
+  font-size: 0.98rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.birthday-celebration__button:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 14px 28px rgba(201, 72, 158, 0.38);
+}
+
+.birthday-celebration__button:focus-visible {
+  outline: 3px solid #713660;
+  outline-offset: 4px;
+}
+
+.birthday-celebration__hearts,
+.birthday-celebration__balloons,
+.birthday-celebration__confetti {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.birthday-celebration__heart,
+.birthday-celebration__balloon {
+  position: absolute;
+  bottom: -5rem;
+  opacity: 0;
+}
+
+.birthday-celebration__heart {
+  font-size: clamp(1.25rem, 3vw, 2rem);
+  animation: birthday-float-up 9s linear infinite;
+}
+
+.birthday-celebration__balloon {
+  font-size: clamp(2rem, 5vw, 3.25rem);
+  animation: birthday-float-up 12s ease-in infinite;
+}
+
+.birthday-celebration__confetti-piece {
+  position: absolute;
+  top: -1rem;
+  width: 0.5rem;
+  height: 0.75rem;
+  border-radius: 2px;
+  opacity: 0.85;
+  animation: birthday-confetti-fall 4s linear infinite;
+}
+
+@keyframes birthday-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes birthday-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes birthday-float-up {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) rotate(-10deg);
+  }
+  12% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(22px, -115vh, 0) rotate(16deg);
+  }
+}
+
+@keyframes birthday-confetti-fall {
+  from {
+    transform: translate3d(0, -5vh, 0) rotate(0);
+  }
+  to {
+    transform: translate3d(36px, 110vh, 0) rotate(620deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .birthday-celebration,
+  .birthday-celebration * {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
+
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;

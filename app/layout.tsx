@@ -7,6 +7,7 @@ import {
 import "./globals.css";
 import { WorldProvider } from "@/context/WorldContext";
 import { AppShell } from "@/components/layout/AppShell";
+import { BirthdayCelebration } from "@/components/ui/BirthdayCelebration";
 
 const playfair = Playfair_Display({
   variable: "--font-playfair",
@@ -42,6 +43,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body className="min-h-full">
         <WorldProvider>
           <AppShell>{children}</AppShell>
+          <BirthdayCelebration />
         </WorldProvider>
       </body>
     </html>
