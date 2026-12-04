@@ -110,10 +110,19 @@ export default function StudyRoomPage() {
   } = useWorld();
 
   const [mode, setMode] = useState<TimerMode>("focus");
-  const [secondsLeft, setSecondsLeft] = useState(
-    data.study.focusMinutes * 60
+  const [secondsLeftOverride, setSecondsLeftOverride] = useState<number | null>(
+    null
   );
   const [isRunning, setIsRunning] = useState(false);
+
+  const totalModeSeconds =
+    mode === "focus"
+      ? data.study.focusMinutes * 60
+      : mode === "shortBreak"
+        ? data.study.shortBreakMinutes * 60
+        : data.study.longBreakMinutes * 60;
+
+  const secondsLeft = secondsLeftOverride ?? totalModeSeconds;
 
   // Modals & forms
   const [timerModalOpen, setTimerModalOpen] = useState(false);
@@ -138,19 +147,13 @@ export default function StudyRoomPage() {
 
   const completedRef = useRef(false);
 
-  const totalModeSeconds =
-    mode === "focus"
-      ? data.study.focusMinutes * 60
-      : mode === "shortBreak"
-        ? data.study.shortBreakMinutes * 60
-        : data.study.longBreakMinutes * 60;
-
   // Countdown interval
   useEffect(() => {
     if (!isRunning) return;
     const interval = setInterval(() => {
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
+      setSecondsLeftOverride((prevOverride) => {
+        const current = prevOverride ?? totalModeSeconds;
+        if (current <= 1) {
           clearInterval(interval);
           setIsRunning(false);
           if (!completedRef.current) {
@@ -167,13 +170,14 @@ export default function StudyRoomPage() {
           }
           return 0;
         }
-        return prev - 1;
+        return current - 1;
       });
     }, 1000);
     return () => clearInterval(interval);
   }, [
     isRunning,
     mode,
+    totalModeSeconds,
     data.study.focusMinutes,
     data.study.activeSubjectId,
     data.settings.soundEnabled,
@@ -190,13 +194,13 @@ export default function StudyRoomPage() {
         : nextMode === "shortBreak"
           ? data.study.shortBreakMinutes
           : data.study.longBreakMinutes;
-    setSecondsLeft(mins * 60);
+    setSecondsLeftOverride(mins * 60);
     completedRef.current = false;
   };
 
   const handleResetTimer = () => {
     setIsRunning(false);
-    setSecondsLeft(totalModeSeconds);
+    setSecondsLeftOverride(totalModeSeconds);
     completedRef.current = false;
   };
 
@@ -222,7 +226,7 @@ export default function StudyRoomPage() {
         : mode === "shortBreak"
           ? shortInput
           : longInput;
-    setSecondsLeft(nextMins * 60);
+    setSecondsLeftOverride(nextMins * 60);
     completedRef.current = false;
     setTimerModalOpen(false);
   };

@@ -302,7 +302,7 @@ export function createSeedData(todayKey: string = getTodayKey()): WorldData {
     events: [
       {
         id: "ev-1",
-        title: "Chumki's Birthday Celebration!",
+        title: "Tazmim's Birthday Celebration!",
         date: todayKey,
         time: "19:00",
         category: "Birthday",
@@ -329,14 +329,14 @@ export function createSeedData(todayKey: string = getTodayKey()): WorldData {
       },
     ],
     settings: {
-      displayName: "Chumki",
+      displayName: "Tazmim",
       tagline: "Dream big, sparkle gently, and treasure every tiny moment.",
       birthdayDate: todayKey,
       themePalette: "sakura",
       colorMode: "light",
       soundEnabled: true,
       siblingLetter:
-        "Dearest Chumki,\n\nHappy Birthday to the sweetest sister in the whole world! Watching you grow, smile, chase your dreams, and bring warmth into everyone's life is the greatest joy.\n\nI made this little digital sanctuary just for you—a cozy corner where you can plan your days, celebrate your habits, focus in your study room, tuck away your diary thoughts, and save all your favorite memories.\n\nNo matter how busy life gets, never forget how deeply loved, capable, and special you are. May this new year bring you gentle mornings, proud achievements, endless laughter, and every wish your heart holds.\n\nAlways cheering for you,",
+        "Dearest Tazmim,\n\nHappy Birthday to the sweetest sister in the whole world! Watching you grow, smile, chase your dreams, and bring warmth into everyone's life is the greatest joy.\n\nI made this little digital sanctuary just for you—a cozy corner where you can plan your days, celebrate your habits, focus in your study room, tuck away your diary thoughts, and save all your favorite memories.\n\nNo matter how busy life gets, never forget how deeply loved, capable, and special you are. May this new year bring you gentle mornings, proud achievements, endless laughter, and every wish your heart holds.\n\nAlways cheering for you,",
       siblingSignature: "With all my love, your sibling 💕",
     },
   };

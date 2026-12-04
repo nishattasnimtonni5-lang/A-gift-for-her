@@ -15,50 +15,25 @@ import {
 import { useWorld } from "@/context/WorldContext";
 import { MemoryItem } from "@/types/world";
 import { formatReadableDate } from "@/lib/date";
+import { resolveAssetUrl } from "@/lib/api";
 import { Modal } from "@/components/ui/Modal";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { EmptyState } from "@/components/ui/EmptyState";
 
-async function compressImageFile(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error("Could not read image"));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error("Invalid image"));
-      img.onload = () => {
-        const maxDim = 900;
-        let { width, height } = img;
-        if (width > maxDim || height > maxDim) {
-          if (width > height) {
-            height = Math.round((height * maxDim) / width);
-            width = maxDim;
-          } else {
-            width = Math.round((width * maxDim) / height);
-            height = maxDim;
-          }
-        }
-        const canvas = document.createElement("canvas");
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) {
-          resolve(String(reader.result));
-          return;
-        }
-        ctx.drawImage(img, 0, 0, width, height);
-        resolve(canvas.toDataURL("image/jpeg", 0.82));
-      };
-      img.src = String(reader.result);
-    };
-    reader.readAsDataURL(file);
-  });
-}
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const ALLOWED_IMAGE_TYPES = new Set([
+  "image/jpeg",
+  "image/jpg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+]);
 
 export default function MemoriesPage() {
   const {
     data,
     todayKey,
+    uploadMemoryImage,
     addMemory,
     updateMemory,
     toggleMemoryFavorite,
@@ -76,6 +51,7 @@ export default function MemoriesPage() {
   const [description, setDescription] = useState("");
   const [date, setDate] = useState(todayKey);
   const [imageDataUrl, setImageDataUrl] = useState("");
+  const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [favorite, setFavorite] = useState(false);
   const [formError, setFormError] = useState("");
   const [isProcessingImage, setIsProcessingImage] = useState(false);
@@ -92,6 +68,7 @@ export default function MemoriesPage() {
     setDescription("");
     setDate(todayKey);
     setImageDataUrl("");
+    setPendingFile(null);
     setFavorite(false);
     setFormError("");
     setModalOpen(true);
@@ -102,7 +79,8 @@ export default function MemoriesPage() {
     setTitle(mem.title);
     setDescription(mem.description);
     setDate(mem.date);
-    setImageDataUrl(mem.imageDataUrl);
+    setImageDataUrl(mem.imageUrl || mem.imageDataUrl);
+    setPendingFile(null);
     setFavorite(mem.favorite);
     setFormError("");
     setModalOpen(true);
@@ -111,29 +89,29 @@ export default function MemoriesPage() {
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (!file.type.startsWith("image/")) {
-      setFormError("Please upload an image file (PNG, JPG, WebP, etc.).");
+    if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
+      setFormError("Please upload a JPG, PNG, WebP, or GIF image.");
+      return;
+    }
+    if (file.size > MAX_IMAGE_BYTES) {
+      setFormError("Image is too large. Maximum allowed file size is 5 MB.");
       return;
     }
     setFormError("");
-    setIsProcessingImage(true);
-    try {
-      const compressed = await compressImageFile(file);
-      setImageDataUrl(compressed);
-    } catch {
-      setFormError("Could not process that image. Please try another photo.");
-    } finally {
-      setIsProcessingImage(false);
+    if (imageDataUrl.startsWith("blob:")) {
+      URL.revokeObjectURL(imageDataUrl);
     }
+    setPendingFile(file);
+    setImageDataUrl(URL.createObjectURL(file));
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) {
       setFormError("Please enter a memory title.");
       return;
     }
-    if (!imageDataUrl) {
+    if (!imageDataUrl && !pendingFile) {
       setFormError("Please upload a photo for your memory.");
       return;
     }
@@ -142,21 +120,46 @@ export default function MemoriesPage() {
       return;
     }
 
+    let finalImageUrl = imageDataUrl;
+    let imagePublicId: string | undefined;
+
+    if (pendingFile) {
+      setIsProcessingImage(true);
+      try {
+        const uploaded = await uploadMemoryImage(pendingFile);
+        finalImageUrl = uploaded.imageUrl;
+        imagePublicId = uploaded.imagePublicId;
+      } catch (err) {
+        setFormError(
+          err instanceof Error
+            ? err.message
+            : "Could not upload image. Please try again."
+        );
+        setIsProcessingImage(false);
+        return;
+      }
+      setIsProcessingImage(false);
+    }
+
     if (editingMemory) {
-      updateMemory(editingMemory.id, {
+      await updateMemory(editingMemory.id, {
         title: title.trim(),
         description: description.trim(),
         date,
-        imageDataUrl,
+        imageUrl: finalImageUrl,
+        imageDataUrl: finalImageUrl,
+        ...(imagePublicId ? { imagePublicId } : {}),
         favorite,
       });
       setModalOpen(false);
     } else {
-      const ok = addMemory({
+      const ok = await addMemory({
         title: title.trim(),
         description: description.trim(),
         date,
-        imageDataUrl,
+        imageUrl: finalImageUrl,
+        imageDataUrl: finalImageUrl,
+        ...(imagePublicId ? { imagePublicId } : {}),
         favorite,
       });
       if (ok) setModalOpen(false);
@@ -238,7 +241,7 @@ export default function MemoriesPage() {
                 >
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
-                    src={mem.imageDataUrl}
+                    src={resolveAssetUrl(mem.imageUrl || mem.imageDataUrl)}
                     alt={mem.title}
                     className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
                   />
@@ -333,7 +336,7 @@ export default function MemoriesPage() {
                 <div className="space-y-2">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
-                    src={imageDataUrl}
+                    src={resolveAssetUrl(imageDataUrl)}
                     alt="Memory preview"
                     className="w-full h-48 object-cover rounded-xl"
                   />
@@ -440,7 +443,7 @@ export default function MemoriesPage() {
             <div className="relative rounded-2xl overflow-hidden bg-[var(--bg-soft)]">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
-                src={lightboxMemory.imageDataUrl}
+                src={resolveAssetUrl(lightboxMemory.imageUrl || lightboxMemory.imageDataUrl)}
                 alt={lightboxMemory.title}
                 className="w-full max-h-[60vh] object-contain mx-auto"
               />

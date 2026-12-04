@@ -13,8 +13,6 @@ import {
   JournalEntry,
   MemoryItem,
   PlannerTask,
-  StudyGoal,
-  StudyState,
   StudySubject,
   ToastMessage,
   UserSettings,
@@ -23,9 +21,10 @@ import {
 } from "@/types/world";
 import { createSeedData } from "@/lib/seed";
 import { getTodayKey } from "@/lib/date";
+import { worldApi } from "@/lib/api";
 import { ToastContainer } from "@/components/ui/ToastContainer";
 
-const STORAGE_KEY = "her-little-world-v1";
+const THEME_CACHE_KEY = "her-little-world-theme-v1";
 
 function createId(prefix: string): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -74,8 +73,17 @@ interface WorldContextValue {
   deleteJournalEntry: (id: string) => void;
 
   // Memories
-  addMemory: (memory: Omit<MemoryItem, "id" | "createdAt">) => boolean;
-  updateMemory: (id: string, updates: Partial<Omit<MemoryItem, "id">>) => void;
+  uploadMemoryImage: (file: File) => Promise<{
+    imageUrl: string;
+    imagePublicId?: string;
+  }>;
+  addMemory: (
+    memory: Omit<MemoryItem, "id" | "createdAt">
+  ) => Promise<boolean>;
+  updateMemory: (
+    id: string,
+    updates: Partial<Omit<MemoryItem, "id">>
+  ) => Promise<void>;
   toggleMemoryFavorite: (id: string) => void;
   deleteMemory: (id: string) => void;
 
@@ -92,8 +100,8 @@ interface WorldContextValue {
 
   // Settings & Data Management
   updateSettings: (updates: Partial<UserSettings>) => void;
-  importWorldData: (rawJson: string) => boolean;
-  resetWorldData: () => void;
+  importWorldData: (rawJson: string) => Promise<boolean>;
+  resetWorldData: () => Promise<void>;
 }
 
 const WorldContext = createContext<WorldContextValue | null>(null);
@@ -123,73 +131,65 @@ export function WorldProvider({ children }: { children: React.ReactNode }) {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  // Hydrate from localStorage on client mount
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      const realToday = getTodayKey();
-      setTodayKey(realToday);
-
-      try {
-        const raw = window.localStorage.getItem(STORAGE_KEY);
-        if (raw) {
-          const parsed = JSON.parse(raw) as Partial<WorldData>;
-          const fallback = createSeedData(realToday);
-          const mergedStudy: StudyState = {
-            ...fallback.study,
-            ...(parsed.study ?? {}),
-            sessionsCompletedToday:
-              parsed.study?.lastSessionDate === realToday
-                ? parsed.study.sessionsCompletedToday ?? 0
-                : 0,
-            lastSessionDate: realToday,
-          };
-          setData({
-            tasks: Array.isArray(parsed.tasks) ? parsed.tasks : fallback.tasks,
-            habits: Array.isArray(parsed.habits)
-              ? parsed.habits
-              : fallback.habits,
-            study: mergedStudy,
-            journal: Array.isArray(parsed.journal)
-              ? parsed.journal
-              : fallback.journal,
-            memories: Array.isArray(parsed.memories)
-              ? parsed.memories
-              : fallback.memories,
-            wishlist: Array.isArray(parsed.wishlist)
-              ? parsed.wishlist
-              : fallback.wishlist,
-            events: Array.isArray(parsed.events)
-              ? parsed.events
-              : fallback.events,
-            settings: { ...fallback.settings, ...(parsed.settings ?? {}) },
-          });
-        } else {
-          const seed = createSeedData(realToday);
-          setData(seed);
-          window.localStorage.setItem(STORAGE_KEY, JSON.stringify(seed));
-        }
-      } catch {
-        const seed = createSeedData(realToday);
-        setData(seed);
-      } finally {
-        setHydrated(true);
-      }
-    }, 0);
-
-    return () => clearTimeout(timer);
+  const refreshWorld = useCallback(async () => {
+    const serverData = await worldApi.getWorld();
+    setData(serverData);
+    return serverData;
   }, []);
 
-  // Persist to localStorage after hydration
+  // Hydrate from MongoDB via backend API on client mount
   useEffect(() => {
-    if (!hydrated) return;
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-    } catch {
-      // Quota errors are surfaced directly on memory upload
-    }
-  }, [data, hydrated]);
+    let active = true;
+    const realToday = getTodayKey();
 
-  // Apply theme palette & light/dark mode to <html>
+    // Apply cached theme immediately to reduce flicker before API resolves
+    try {
+      const cachedTheme = window.localStorage.getItem(THEME_CACHE_KEY);
+      if (cachedTheme) {
+        const parsed = JSON.parse(cachedTheme) as {
+          themePalette?: string;
+          colorMode?: string;
+        };
+        if (parsed.themePalette) {
+          document.documentElement.setAttribute(
+            "data-palette",
+            parsed.themePalette
+          );
+        }
+        if (parsed.colorMode === "dark") {
+          document.documentElement.classList.add("dark");
+        }
+      }
+    } catch {
+      // Ignore cache read error
+    }
+
+    worldApi
+      .getWorld()
+      .then((world) => {
+        if (!active) return;
+        setTodayKey(realToday);
+        setData(world);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setTodayKey(realToday);
+        const message =
+          err instanceof Error
+            ? err.message
+            : "Could not connect to server.";
+        showToast(message, "error");
+      })
+      .finally(() => {
+        if (active) setHydrated(true);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [showToast]);
+
+  // Apply theme palette & light/dark mode to <html> and cache lightweight UI preference
   useEffect(() => {
     if (!hydrated) return;
     const root = document.documentElement;
@@ -199,30 +199,55 @@ export function WorldProvider({ children }: { children: React.ReactNode }) {
     } else {
       root.classList.remove("dark");
     }
+    try {
+      window.localStorage.setItem(
+        THEME_CACHE_KEY,
+        JSON.stringify({
+          themePalette: data.settings.themePalette,
+          colorMode: data.settings.colorMode,
+        })
+      );
+    } catch {
+      // Ignore cache error
+    }
   }, [data.settings.themePalette, data.settings.colorMode, hydrated]);
 
   // Tasks
   const addTask = useCallback(
     (task: Omit<PlannerTask, "id" | "createdAt" | "completed">) => {
-      const newTask: PlannerTask = {
-        ...task,
-        id: createId("task"),
-        completed: false,
-        createdAt: getTodayKey(),
-      };
-      setData((prev) => ({ ...prev, tasks: [newTask, ...prev.tasks] }));
-      showToast("Task added to My Planner ✨");
+      worldApi
+        .createTask(task)
+        .then((created) => {
+          setData((prev) => ({ ...prev, tasks: [created, ...prev.tasks] }));
+          showToast("Task added to My Planner ✨");
+        })
+        .catch((err) => {
+          showToast(
+            err instanceof Error ? err.message : "Failed to save task.",
+            "error"
+          );
+        });
     },
     [showToast]
   );
 
   const updateTask = useCallback(
     (id: string, updates: Partial<Omit<PlannerTask, "id">>) => {
-      setData((prev) => ({
-        ...prev,
-        tasks: prev.tasks.map((t) => (t.id === id ? { ...t, ...updates } : t)),
-      }));
-      showToast("Task updated 🌸");
+      worldApi
+        .updateTask(id, updates)
+        .then((updated) => {
+          setData((prev) => ({
+            ...prev,
+            tasks: prev.tasks.map((t) => (t.id === id ? updated : t)),
+          }));
+          showToast("Task updated 🌸");
+        })
+        .catch((err) => {
+          showToast(
+            err instanceof Error ? err.message : "Failed to update task.",
+            "error"
+          );
+        });
     },
     [showToast]
   );
@@ -238,20 +263,46 @@ export function WorldProvider({ children }: { children: React.ReactNode }) {
           return { ...t, completed: !t.completed };
         }),
       }));
-      if (becameComplete) {
-        showToast("Yay! Task completed 🎉");
-      }
+
+      worldApi
+        .toggleTask(id)
+        .then((updated) => {
+          setData((prev) => ({
+            ...prev,
+            tasks: prev.tasks.map((t) => (t.id === id ? updated : t)),
+          }));
+          if (becameComplete) {
+            showToast("Yay! Task completed 🎉");
+          }
+        })
+        .catch((err) => {
+          refreshWorld().catch(() => undefined);
+          showToast(
+            err instanceof Error ? err.message : "Failed to toggle task.",
+            "error"
+          );
+        });
     },
-    [showToast]
+    [refreshWorld, showToast]
   );
 
   const deleteTask = useCallback(
     (id: string) => {
-      setData((prev) => ({
-        ...prev,
-        tasks: prev.tasks.filter((t) => t.id !== id),
-      }));
-      showToast("Task removed", "info");
+      worldApi
+        .deleteTask(id)
+        .then(() => {
+          setData((prev) => ({
+            ...prev,
+            tasks: prev.tasks.filter((t) => t.id !== id),
+          }));
+          showToast("Task removed", "info");
+        })
+        .catch((err) => {
+          showToast(
+            err instanceof Error ? err.message : "Failed to delete task.",
+            "error"
+          );
+        });
     },
     [showToast]
   );
@@ -259,25 +310,39 @@ export function WorldProvider({ children }: { children: React.ReactNode }) {
   // Habits
   const addHabit = useCallback(
     (habit: Omit<Habit, "id" | "createdAt" | "completedDates">) => {
-      const newHabit: Habit = {
-        ...habit,
-        id: createId("habit"),
-        completedDates: [],
-        createdAt: getTodayKey(),
-      };
-      setData((prev) => ({ ...prev, habits: [...prev.habits, newHabit] }));
-      showToast("New habit added 🌱");
+      worldApi
+        .createHabit(habit)
+        .then((created) => {
+          setData((prev) => ({ ...prev, habits: [...prev.habits, created] }));
+          showToast("New habit added 🌱");
+        })
+        .catch((err) => {
+          showToast(
+            err instanceof Error ? err.message : "Failed to add habit.",
+            "error"
+          );
+        });
     },
     [showToast]
   );
 
   const updateHabit = useCallback(
     (id: string, updates: Partial<Omit<Habit, "id">>) => {
-      setData((prev) => ({
-        ...prev,
-        habits: prev.habits.map((h) => (h.id === id ? { ...h, ...updates } : h)),
-      }));
-      showToast("Habit updated 🌷");
+      worldApi
+        .updateHabit(id, updates)
+        .then((updated) => {
+          setData((prev) => ({
+            ...prev,
+            habits: prev.habits.map((h) => (h.id === id ? updated : h)),
+          }));
+          showToast("Habit updated 🌷");
+        })
+        .catch((err) => {
+          showToast(
+            err instanceof Error ? err.message : "Failed to update habit.",
+            "error"
+          );
+        });
     },
     [showToast]
   );
@@ -299,20 +364,46 @@ export function WorldProvider({ children }: { children: React.ReactNode }) {
           };
         }),
       }));
-      if (checked && dateKey === getTodayKey()) {
-        showToast("Habit checked off for today! 💖");
-      }
+
+      worldApi
+        .toggleHabitDate(id, dateKey)
+        .then((updated) => {
+          setData((prev) => ({
+            ...prev,
+            habits: prev.habits.map((h) => (h.id === id ? updated : h)),
+          }));
+          if (checked && dateKey === getTodayKey()) {
+            showToast("Habit checked off for today! 💖");
+          }
+        })
+        .catch((err) => {
+          refreshWorld().catch(() => undefined);
+          showToast(
+            err instanceof Error ? err.message : "Failed to update habit.",
+            "error"
+          );
+        });
     },
-    [showToast]
+    [refreshWorld, showToast]
   );
 
   const deleteHabit = useCallback(
     (id: string) => {
-      setData((prev) => ({
-        ...prev,
-        habits: prev.habits.filter((h) => h.id !== id),
-      }));
-      showToast("Habit removed", "info");
+      worldApi
+        .deleteHabit(id)
+        .then(() => {
+          setData((prev) => ({
+            ...prev,
+            habits: prev.habits.filter((h) => h.id !== id),
+          }));
+          showToast("Habit removed", "info");
+        })
+        .catch((err) => {
+          showToast(
+            err instanceof Error ? err.message : "Failed to delete habit.",
+            "error"
+          );
+        });
     },
     [showToast]
   );
@@ -333,24 +424,46 @@ export function WorldProvider({ children }: { children: React.ReactNode }) {
           longBreakMinutes,
         },
       }));
-      showToast("Timer durations saved ⏱️");
+      worldApi
+        .updateStudyDurations(focusMinutes, shortBreakMinutes, longBreakMinutes)
+        .then(() => {
+          showToast("Timer durations saved ⏱️");
+        })
+        .catch((err) => {
+          refreshWorld().catch(() => undefined);
+          showToast(
+            err instanceof Error ? err.message : "Failed to save durations.",
+            "error"
+          );
+        });
+    },
+    [refreshWorld, showToast]
+  );
+
+  const setActiveSubject = useCallback(
+    (subjectId: string | null) => {
+      setData((prev) => ({
+        ...prev,
+        study: { ...prev.study, activeSubjectId: subjectId },
+      }));
+      worldApi.setActiveStudySubject(subjectId).catch((err) => {
+        showToast(
+          err instanceof Error ? err.message : "Failed to update active subject.",
+          "error"
+        );
+      });
     },
     [showToast]
   );
 
-  const setActiveSubject = useCallback((subjectId: string | null) => {
-    setData((prev) => ({
-      ...prev,
-      study: { ...prev.study, activeSubjectId: subjectId },
-    }));
-  }, []);
-
   const recordCompletedStudySession = useCallback(
     (minutes: number, subjectId?: string | null) => {
       const today = getTodayKey();
+      const targetSubjId =
+        subjectId !== undefined ? subjectId : data.study.activeSubjectId;
+      const matched = data.study.subjects.find((s) => s.id === targetSubjId);
+
       setData((prev) => {
-        const targetSubjId =
-          subjectId !== undefined ? subjectId : prev.study.activeSubjectId;
         const baseToday =
           prev.study.lastSessionDate === today
             ? prev.study.sessionsCompletedToday
@@ -370,45 +483,89 @@ export function WorldProvider({ children }: { children: React.ReactNode }) {
           },
         };
       });
-      showToast("Study session complete! Great focus 🌟");
+
+      worldApi
+        .saveStudySession({
+          subject: matched?.name || "General Focus",
+          subjectId: targetSubjId ?? null,
+          duration: minutes,
+          sessionType: "pomodoro",
+        })
+        .then((res) => {
+          setData((prev) => ({
+            ...prev,
+            study: {
+              ...prev.study,
+              subjects: res.subjects,
+            },
+          }));
+          showToast("Study session complete! Great focus 🌟");
+        })
+        .catch((err) => {
+          refreshWorld().catch(() => undefined);
+          showToast(
+            err instanceof Error ? err.message : "Failed to save study session.",
+            "error"
+          );
+        });
     },
-    [showToast]
+    [data.study.activeSubjectId, data.study.subjects, refreshWorld, showToast]
   );
 
   const addStudySubject = useCallback(
     (subject: Omit<StudySubject, "id">) => {
-      const newSubj: StudySubject = { ...subject, id: createId("subj") };
-      setData((prev) => ({
-        ...prev,
-        study: {
-          ...prev.study,
-          subjects: [...prev.study.subjects, newSubj],
-          activeSubjectId: prev.study.activeSubjectId ?? newSubj.id,
-        },
-      }));
-      showToast("Subject card added 📚");
+      worldApi
+        .addStudySubject(subject)
+        .then((created) => {
+          setData((prev) => ({
+            ...prev,
+            study: {
+              ...prev.study,
+              subjects: [...prev.study.subjects, created],
+              activeSubjectId: prev.study.activeSubjectId ?? created.id,
+            },
+          }));
+          showToast("Subject card added 📚");
+        })
+        .catch((err) => {
+          showToast(
+            err instanceof Error ? err.message : "Failed to add subject.",
+            "error"
+          );
+        });
     },
     [showToast]
   );
 
   const updateStudySubject = useCallback(
     (id: string, updates: Partial<Omit<StudySubject, "id">>) => {
-      setData((prev) => ({
-        ...prev,
-        study: {
-          ...prev.study,
-          subjects: prev.study.subjects.map((s) =>
-            s.id === id ? { ...s, ...updates } : s
-          ),
-        },
-      }));
-      showToast("Subject updated ✨");
+      worldApi
+        .updateStudySubject(id, updates)
+        .then((updated) => {
+          setData((prev) => ({
+            ...prev,
+            study: {
+              ...prev.study,
+              subjects: prev.study.subjects.map((s) =>
+                s.id === id ? updated : s
+              ),
+            },
+          }));
+          showToast("Subject updated ✨");
+        })
+        .catch((err) => {
+          showToast(
+            err instanceof Error ? err.message : "Failed to update subject.",
+            "error"
+          );
+        });
     },
     [showToast]
   );
 
   const logSubjectMinutes = useCallback(
     (id: string, minutes: number) => {
+      const matched = data.study.subjects.find((s) => s.id === id);
       setData((prev) => ({
         ...prev,
         study: {
@@ -423,61 +580,123 @@ export function WorldProvider({ children }: { children: React.ReactNode }) {
           ),
         },
       }));
-      showToast(`Added ${minutes} mins to subject 📖`);
+
+      worldApi
+        .saveStudySession({
+          subject: matched?.name || "Study",
+          subjectId: id,
+          duration: minutes,
+          sessionType: "manual",
+        })
+        .then((res) => {
+          setData((prev) => ({
+            ...prev,
+            study: { ...prev.study, subjects: res.subjects },
+          }));
+          showToast(`Added ${minutes} mins to subject 📖`);
+        })
+        .catch((err) => {
+          refreshWorld().catch(() => undefined);
+          showToast(
+            err instanceof Error ? err.message : "Failed to log study minutes.",
+            "error"
+          );
+        });
     },
-    [showToast]
+    [data.study.subjects, refreshWorld, showToast]
   );
 
   const deleteStudySubject = useCallback(
     (id: string) => {
-      setData((prev) => ({
-        ...prev,
-        study: {
-          ...prev.study,
-          activeSubjectId:
-            prev.study.activeSubjectId === id ? null : prev.study.activeSubjectId,
-          subjects: prev.study.subjects.filter((s) => s.id !== id),
-        },
-      }));
-      showToast("Subject removed", "info");
+      worldApi
+        .deleteStudySubject(id)
+        .then(() => {
+          setData((prev) => ({
+            ...prev,
+            study: {
+              ...prev.study,
+              activeSubjectId:
+                prev.study.activeSubjectId === id
+                  ? null
+                  : prev.study.activeSubjectId,
+              subjects: prev.study.subjects.filter((s) => s.id !== id),
+            },
+          }));
+          showToast("Subject removed", "info");
+        })
+        .catch((err) => {
+          showToast(
+            err instanceof Error ? err.message : "Failed to delete subject.",
+            "error"
+          );
+        });
     },
     [showToast]
   );
 
   const addStudyGoal = useCallback(
     (title: string) => {
-      const goal: StudyGoal = { id: createId("sgoal"), title, completed: false };
-      setData((prev) => ({
-        ...prev,
-        study: { ...prev.study, goals: [...prev.study.goals, goal] },
-      }));
-      showToast("Study goal added 🎯");
+      worldApi
+        .addStudyGoal(title)
+        .then((goal) => {
+          setData((prev) => ({
+            ...prev,
+            study: { ...prev.study, goals: [...prev.study.goals, goal] },
+          }));
+          showToast("Study goal added 🎯");
+        })
+        .catch((err) => {
+          showToast(
+            err instanceof Error ? err.message : "Failed to add goal.",
+            "error"
+          );
+        });
     },
     [showToast]
   );
 
-  const toggleStudyGoal = useCallback((id: string) => {
-    setData((prev) => ({
-      ...prev,
-      study: {
-        ...prev.study,
-        goals: prev.study.goals.map((g) =>
-          g.id === id ? { ...g, completed: !g.completed } : g
-        ),
-      },
-    }));
-  }, []);
-
-  const deleteStudyGoal = useCallback(
+  const toggleStudyGoal = useCallback(
     (id: string) => {
       setData((prev) => ({
         ...prev,
         study: {
           ...prev.study,
-          goals: prev.study.goals.filter((g) => g.id !== id),
+          goals: prev.study.goals.map((g) =>
+            g.id === id ? { ...g, completed: !g.completed } : g
+          ),
         },
       }));
-      showToast("Study goal removed", "info");
+      worldApi.toggleStudyGoal(id).catch((err) => {
+        refreshWorld().catch(() => undefined);
+        showToast(
+          err instanceof Error ? err.message : "Failed to update goal.",
+          "error"
+        );
+      });
+    },
+    [refreshWorld, showToast]
+  );
+
+  const deleteStudyGoal = useCallback(
+    (id: string) => {
+      worldApi
+        .deleteStudyGoal(id)
+        .then(() => {
+          setData((prev) => ({
+            ...prev,
+            study: {
+              ...prev.study,
+              goals: prev.study.goals.filter((g) => g.id !== id),
+            },
+          }));
+          showToast("Study goal removed", "info");
+        })
+        .catch((err) => {
+          showToast(
+            err instanceof Error ? err.message : "Failed to delete goal.",
+            "error"
+          );
+        });
     },
     [showToast]
   );
@@ -485,99 +704,160 @@ export function WorldProvider({ children }: { children: React.ReactNode }) {
   // Journal
   const addJournalEntry = useCallback(
     (entry: Omit<JournalEntry, "id" | "updatedAt">) => {
-      const newEntry: JournalEntry = {
-        ...entry,
-        id: createId("journal"),
-        updatedAt: getTodayKey(),
-      };
-      setData((prev) => ({
-        ...prev,
-        journal: [newEntry, ...prev.journal],
-      }));
-      showToast("Diary entry tucked away safely 💌");
+      worldApi
+        .createJournalEntry(entry)
+        .then((created) => {
+          setData((prev) => ({
+            ...prev,
+            journal: [created, ...prev.journal],
+          }));
+          showToast("Diary entry tucked away safely 💌");
+        })
+        .catch((err) => {
+          showToast(
+            err instanceof Error ? err.message : "Failed to save diary entry.",
+            "error"
+          );
+        });
     },
     [showToast]
   );
 
   const updateJournalEntry = useCallback(
     (id: string, updates: Partial<Omit<JournalEntry, "id">>) => {
-      setData((prev) => ({
-        ...prev,
-        journal: prev.journal.map((j) =>
-          j.id === id ? { ...j, ...updates, updatedAt: getTodayKey() } : j
-        ),
-      }));
-      showToast("Journal entry updated ✨");
+      worldApi
+        .updateJournalEntry(id, updates)
+        .then((updated) => {
+          setData((prev) => ({
+            ...prev,
+            journal: prev.journal.map((j) => (j.id === id ? updated : j)),
+          }));
+          showToast("Journal entry updated ✨");
+        })
+        .catch((err) => {
+          showToast(
+            err instanceof Error ? err.message : "Failed to update entry.",
+            "error"
+          );
+        });
     },
     [showToast]
   );
 
   const deleteJournalEntry = useCallback(
     (id: string) => {
-      setData((prev) => ({
-        ...prev,
-        journal: prev.journal.filter((j) => j.id !== id),
-      }));
-      showToast("Journal entry deleted", "info");
+      worldApi
+        .deleteJournalEntry(id)
+        .then(() => {
+          setData((prev) => ({
+            ...prev,
+            journal: prev.journal.filter((j) => j.id !== id),
+          }));
+          showToast("Journal entry deleted", "info");
+        })
+        .catch((err) => {
+          showToast(
+            err instanceof Error ? err.message : "Failed to delete entry.",
+            "error"
+          );
+        });
     },
     [showToast]
   );
 
   // Memories
+  const uploadMemoryImage = useCallback(async (file: File) => {
+    const uploaded = await worldApi.uploadMemoryImage(file);
+    return {
+      imageUrl: uploaded.imageUrl,
+      imagePublicId: uploaded.imagePublicId,
+    };
+  }, []);
+
   const addMemory = useCallback(
-    (memory: Omit<MemoryItem, "id" | "createdAt">): boolean => {
-      const newMemory: MemoryItem = {
-        ...memory,
-        id: createId("mem"),
-        createdAt: getTodayKey(),
-      };
+    async (memory: Omit<MemoryItem, "id" | "createdAt">): Promise<boolean> => {
       try {
-        const nextMemories = [newMemory, ...data.memories];
-        const testPayload = JSON.stringify({ ...data, memories: nextMemories });
-        window.localStorage.setItem(STORAGE_KEY, testPayload);
-        setData((prev) => ({ ...prev, memories: [newMemory, ...prev.memories] }));
+        const created = await worldApi.createMemory(memory);
+        setData((prev) => ({
+          ...prev,
+          memories: [created, ...prev.memories],
+        }));
         showToast("Memory framed in your gallery 📸");
         return true;
-      } catch {
+      } catch (err) {
         showToast(
-          "Image is too large for browser storage. Please choose a smaller photo.",
+          err instanceof Error ? err.message : "Failed to save memory.",
           "error"
         );
         return false;
       }
     },
-    [data, showToast]
+    [showToast]
   );
 
   const updateMemory = useCallback(
-    (id: string, updates: Partial<Omit<MemoryItem, "id">>) => {
-      setData((prev) => ({
-        ...prev,
-        memories: prev.memories.map((m) =>
-          m.id === id ? { ...m, ...updates } : m
-        ),
-      }));
-      showToast("Memory updated 🎀");
+    async (id: string, updates: Partial<Omit<MemoryItem, "id">>) => {
+      try {
+        const updated = await worldApi.updateMemory(id, updates);
+        setData((prev) => ({
+          ...prev,
+          memories: prev.memories.map((m) => (m.id === id ? updated : m)),
+        }));
+        showToast("Memory updated 🎀");
+      } catch (err) {
+        showToast(
+          err instanceof Error ? err.message : "Failed to update memory.",
+          "error"
+        );
+      }
     },
     [showToast]
   );
 
-  const toggleMemoryFavorite = useCallback((id: string) => {
-    setData((prev) => ({
-      ...prev,
-      memories: prev.memories.map((m) =>
-        m.id === id ? { ...m, favorite: !m.favorite } : m
-      ),
-    }));
-  }, []);
-
-  const deleteMemory = useCallback(
+  const toggleMemoryFavorite = useCallback(
     (id: string) => {
       setData((prev) => ({
         ...prev,
-        memories: prev.memories.filter((m) => m.id !== id),
+        memories: prev.memories.map((m) =>
+          m.id === id ? { ...m, favorite: !m.favorite } : m
+        ),
       }));
-      showToast("Memory removed from gallery", "info");
+      worldApi
+        .toggleMemoryFavorite(id)
+        .then((updated) => {
+          setData((prev) => ({
+            ...prev,
+            memories: prev.memories.map((m) => (m.id === id ? updated : m)),
+          }));
+        })
+        .catch((err) => {
+          refreshWorld().catch(() => undefined);
+          showToast(
+            err instanceof Error ? err.message : "Failed to update favorite.",
+            "error"
+          );
+        });
+    },
+    [refreshWorld, showToast]
+  );
+
+  const deleteMemory = useCallback(
+    (id: string) => {
+      worldApi
+        .deleteMemory(id)
+        .then(() => {
+          setData((prev) => ({
+            ...prev,
+            memories: prev.memories.filter((m) => m.id !== id),
+          }));
+          showToast("Memory removed from gallery", "info");
+        })
+        .catch((err) => {
+          showToast(
+            err instanceof Error ? err.message : "Failed to delete memory.",
+            "error"
+          );
+        });
     },
     [showToast]
   );
@@ -585,30 +865,42 @@ export function WorldProvider({ children }: { children: React.ReactNode }) {
   // Wishlist
   const addWishlistItem = useCallback(
     (item: Omit<WishlistItem, "id" | "createdAt" | "completed">) => {
-      const newItem: WishlistItem = {
-        ...item,
-        id: createId("wish"),
-        completed: false,
-        createdAt: getTodayKey(),
-      };
-      setData((prev) => ({
-        ...prev,
-        wishlist: [newItem, ...prev.wishlist],
-      }));
-      showToast("Wish added to your bucket list 🌟");
+      worldApi
+        .createWishlistItem(item)
+        .then((created) => {
+          setData((prev) => ({
+            ...prev,
+            wishlist: [created, ...prev.wishlist],
+          }));
+          showToast("Wish added to your bucket list 🌟");
+        })
+        .catch((err) => {
+          showToast(
+            err instanceof Error ? err.message : "Failed to add wish.",
+            "error"
+          );
+        });
     },
     [showToast]
   );
 
   const updateWishlistItem = useCallback(
     (id: string, updates: Partial<Omit<WishlistItem, "id">>) => {
-      setData((prev) => ({
-        ...prev,
-        wishlist: prev.wishlist.map((w) =>
-          w.id === id ? { ...w, ...updates } : w
-        ),
-      }));
-      showToast("Wish updated 🌸");
+      worldApi
+        .updateWishlistItem(id, updates)
+        .then((updated) => {
+          setData((prev) => ({
+            ...prev,
+            wishlist: prev.wishlist.map((w) => (w.id === id ? updated : w)),
+          }));
+          showToast("Wish updated 🌸");
+        })
+        .catch((err) => {
+          showToast(
+            err instanceof Error ? err.message : "Failed to update wish.",
+            "error"
+          );
+        });
     },
     [showToast]
   );
@@ -624,20 +916,46 @@ export function WorldProvider({ children }: { children: React.ReactNode }) {
           return { ...w, completed: !w.completed };
         }),
       }));
-      if (achieved) {
-        showToast("Dream came true! Marked achieved 🎉✨");
-      }
+
+      worldApi
+        .toggleWishlistItem(id)
+        .then((updated) => {
+          setData((prev) => ({
+            ...prev,
+            wishlist: prev.wishlist.map((w) => (w.id === id ? updated : w)),
+          }));
+          if (achieved) {
+            showToast("Dream came true! Marked achieved 🎉✨");
+          }
+        })
+        .catch((err) => {
+          refreshWorld().catch(() => undefined);
+          showToast(
+            err instanceof Error ? err.message : "Failed to update wish.",
+            "error"
+          );
+        });
     },
-    [showToast]
+    [refreshWorld, showToast]
   );
 
   const deleteWishlistItem = useCallback(
     (id: string) => {
-      setData((prev) => ({
-        ...prev,
-        wishlist: prev.wishlist.filter((w) => w.id !== id),
-      }));
-      showToast("Wish removed", "info");
+      worldApi
+        .deleteWishlistItem(id)
+        .then(() => {
+          setData((prev) => ({
+            ...prev,
+            wishlist: prev.wishlist.filter((w) => w.id !== id),
+          }));
+          showToast("Wish removed", "info");
+        })
+        .catch((err) => {
+          showToast(
+            err instanceof Error ? err.message : "Failed to delete wish.",
+            "error"
+          );
+        });
     },
     [showToast]
   );
@@ -645,33 +963,60 @@ export function WorldProvider({ children }: { children: React.ReactNode }) {
   // Events
   const addEvent = useCallback(
     (event: Omit<CalendarEvent, "id">) => {
-      const newEv: CalendarEvent = { ...event, id: createId("ev") };
-      setData((prev) => ({ ...prev, events: [...prev.events, newEv] }));
-      showToast("Event pinned to calendar 📅");
+      worldApi
+        .createEvent(event)
+        .then((created) => {
+          setData((prev) => ({ ...prev, events: [...prev.events, created] }));
+          showToast("Event pinned to calendar 📅");
+        })
+        .catch((err) => {
+          showToast(
+            err instanceof Error ? err.message : "Failed to save event.",
+            "error"
+          );
+        });
     },
     [showToast]
   );
 
   const updateEvent = useCallback(
     (id: string, updates: Partial<Omit<CalendarEvent, "id">>) => {
-      setData((prev) => ({
-        ...prev,
-        events: prev.events.map((e) =>
-          e.id === id ? { ...e, ...updates } : e
-        ),
-      }));
-      showToast("Event updated 🌸");
+      worldApi
+        .updateEvent(id, updates)
+        .then((updated) => {
+          setData((prev) => ({
+            ...prev,
+            events: prev.events.map((e) => (e.id === id ? updated : e)),
+          }));
+          showToast("Event updated 🌸");
+        })
+        .catch((err) => {
+          showToast(
+            err instanceof Error ? err.message : "Failed to update event.",
+            "error"
+          );
+        });
     },
     [showToast]
   );
 
   const deleteEvent = useCallback(
     (id: string) => {
-      setData((prev) => ({
-        ...prev,
-        events: prev.events.filter((e) => e.id !== id),
-      }));
-      showToast("Event removed", "info");
+      worldApi
+        .deleteEvent(id)
+        .then(() => {
+          setData((prev) => ({
+            ...prev,
+            events: prev.events.filter((e) => e.id !== id),
+          }));
+          showToast("Event removed", "info");
+        })
+        .catch((err) => {
+          showToast(
+            err instanceof Error ? err.message : "Failed to delete event.",
+            "error"
+          );
+        });
     },
     [showToast]
   );
@@ -683,34 +1028,57 @@ export function WorldProvider({ children }: { children: React.ReactNode }) {
         ...prev,
         settings: { ...prev.settings, ...updates },
       }));
-      showToast("Personalization saved 💖");
+      worldApi
+        .updateSettings(updates)
+        .then((updated) => {
+          setData((prev) => ({ ...prev, settings: updated }));
+          showToast("Personalization saved 💖");
+        })
+        .catch((err) => {
+          refreshWorld().catch(() => undefined);
+          showToast(
+            err instanceof Error ? err.message : "Failed to save settings.",
+            "error"
+          );
+        });
     },
-    [showToast]
+    [refreshWorld, showToast]
   );
 
   const importWorldData = useCallback(
-    (rawJson: string): boolean => {
+    async (rawJson: string): Promise<boolean> => {
       try {
         const parsed = JSON.parse(rawJson) as WorldData;
         if (!parsed || !Array.isArray(parsed.tasks) || !parsed.settings) {
           showToast("That file doesn't look like a valid backup.", "error");
           return false;
         }
-        setData(parsed);
+        const restored = await worldApi.importWorld(parsed);
+        setData(restored);
         showToast("Backup restored successfully! ✨");
         return true;
-      } catch {
-        showToast("Could not read backup file.", "error");
+      } catch (err) {
+        showToast(
+          err instanceof Error ? err.message : "Could not read backup file.",
+          "error"
+        );
         return false;
       }
     },
     [showToast]
   );
 
-  const resetWorldData = useCallback(() => {
-    const fresh = createSeedData(getTodayKey());
-    setData(fresh);
-    showToast("Restored to starter gift state 🌸", "info");
+  const resetWorldData = useCallback(async () => {
+    try {
+      const fresh = await worldApi.resetWorld();
+      setData(fresh);
+      showToast("Restored to starter gift state 🌸", "info");
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : "Failed to reset data.",
+        "error"
+      );
+    }
   }, [showToast]);
 
   return (
@@ -741,6 +1109,7 @@ export function WorldProvider({ children }: { children: React.ReactNode }) {
         addJournalEntry,
         updateJournalEntry,
         deleteJournalEntry,
+        uploadMemoryImage,
         addMemory,
         updateMemory,
         toggleMemoryFavorite,

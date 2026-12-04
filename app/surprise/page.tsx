@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { useWorld } from "@/context/WorldContext";
 import { formatReadableDate } from "@/lib/date";
+import { resolveAssetUrl } from "@/lib/api";
 import { BirthdayCakeIllustration } from "@/components/ui/CuteIllustrations";
 import { Modal } from "@/components/ui/Modal";
 
@@ -76,7 +77,7 @@ export default function BirthdaySurprisePage() {
   const [letterOpen, setLetterOpen] = useState(true);
   const [litCandles, setLitCandles] = useState<boolean[]>([true, true, true]);
   const [surpriseRevealed, setSurpriseRevealed] = useState(false);
-  const [claimedCoupons, setClaimedCoupons] = useState<string[]>([]);
+  const claimedCoupons = data.settings.claimedCoupons ?? [];
 
   const [editLetterOpen, setEditLetterOpen] = useState(false);
   const [letterDraft, setLetterDraft] = useState(data.settings.siblingLetter);
@@ -177,13 +178,14 @@ export default function BirthdaySurprisePage() {
   };
 
   const handleToggleCoupon = (id: string) => {
-    setClaimedCoupons((prev) => {
-      const exists = prev.includes(id);
-      if (!exists) {
-        showToast("Birthday treat coupon saved! 💕");
-      }
-      return exists ? prev.filter((c) => c !== id) : [...prev, id];
-    });
+    const exists = claimedCoupons.includes(id);
+    if (!exists) {
+      showToast("Birthday treat coupon saved! 💕");
+    }
+    const next = exists
+      ? claimedCoupons.filter((c) => c !== id)
+      : [...claimedCoupons, id];
+    updateSettings({ claimedCoupons: next });
   };
 
   const handleSaveLetter = (e: React.FormEvent) => {
@@ -424,7 +426,7 @@ export default function BirthdaySurprisePage() {
               <div className="aspect-[4/3] rounded-2xl overflow-hidden bg-[var(--bg-soft)]">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
-                  src={mem.imageDataUrl}
+                  src={resolveAssetUrl(mem.imageUrl || mem.imageDataUrl)}
                   alt={mem.title}
                   className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                 />

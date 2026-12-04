@@ -59,20 +59,15 @@ export default function SettingsPage() {
     showToast,
   } = useWorld();
 
-  const [displayName, setDisplayName] = useState(data.settings.displayName);
-  const [tagline, setTagline] = useState(data.settings.tagline);
-  const [birthdayDate, setBirthdayDate] = useState(data.settings.birthdayDate);
+  const [displayNameDraft, setDisplayNameDraft] = useState<string | null>(null);
+  const [taglineDraft, setTaglineDraft] = useState<string | null>(null);
+  const [birthdayDateDraft, setBirthdayDateDraft] = useState<string | null>(null);
   const [nameError, setNameError] = useState("");
   const [resetModalOpen, setResetModalOpen] = useState(false);
 
-  // Sync local inputs once hydrated from localStorage
-  const [syncedName, setSyncedName] = useState(false);
-  if (!syncedName && data.settings.displayName !== displayName) {
-    setDisplayName(data.settings.displayName);
-    setTagline(data.settings.tagline);
-    setBirthdayDate(data.settings.birthdayDate);
-    setSyncedName(true);
-  }
+  const displayName = displayNameDraft ?? data.settings.displayName;
+  const tagline = taglineDraft ?? data.settings.tagline;
+  const birthdayDate = birthdayDateDraft ?? data.settings.birthdayDate;
 
   const handleSaveProfile = (e: React.FormEvent) => {
     e.preventDefault();
@@ -86,6 +81,9 @@ export default function SettingsPage() {
       tagline: tagline.trim() || "Dream big and sparkle gently.",
       birthdayDate,
     });
+    setDisplayNameDraft(null);
+    setTaglineDraft(null);
+    setBirthdayDateDraft(null);
   };
 
   const handleExportBackup = () => {
@@ -105,8 +103,8 @@ export default function SettingsPage() {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => {
-      importWorldData(String(reader.result));
+    reader.onload = async () => {
+      await importWorldData(String(reader.result));
     };
     reader.readAsText(file);
     e.target.value = "";
@@ -150,7 +148,7 @@ export default function SettingsPage() {
             <input
               type="text"
               value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
+              onChange={(e) => setDisplayNameDraft(e.target.value)}
               placeholder="Your name"
               className="w-full px-4 py-2.5 rounded-2xl text-sm bg-[var(--bg-soft)] border border-[var(--border-soft)] outline-none focus:ring-2 focus:ring-pink-300"
             />
@@ -162,7 +160,7 @@ export default function SettingsPage() {
             <input
               type="date"
               value={birthdayDate}
-              onChange={(e) => setBirthdayDate(e.target.value)}
+              onChange={(e) => setBirthdayDateDraft(e.target.value)}
               className="w-full px-4 py-2.5 rounded-2xl text-sm bg-[var(--bg-soft)] border border-[var(--border-soft)] outline-none"
             />
           </div>
@@ -175,7 +173,7 @@ export default function SettingsPage() {
           <input
             type="text"
             value={tagline}
-            onChange={(e) => setTagline(e.target.value)}
+            onChange={(e) => setTaglineDraft(e.target.value)}
             placeholder="Your daily gentle motto..."
             className="w-full px-4 py-2.5 rounded-2xl text-sm bg-[var(--bg-soft)] border border-[var(--border-soft)] outline-none"
           />

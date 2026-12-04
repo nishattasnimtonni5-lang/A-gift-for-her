@@ -79,7 +79,9 @@ export interface MemoryItem {
   title: string;
   description: string;
   date: string; // YYYY-MM-DD
+  imageUrl?: string;
   imageDataUrl: string;
+  imagePublicId?: string;
   favorite: boolean;
   createdAt: string;
 }
@@ -131,6 +133,7 @@ export interface UserSettings {
   soundEnabled: boolean;
   siblingLetter: string;
   siblingSignature: string;
+  claimedCoupons?: string[];
 }
 
 export interface WorldData {
